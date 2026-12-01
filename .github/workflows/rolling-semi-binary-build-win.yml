@@ -18,6 +18,8 @@ on:
       - '**/package.xml'
       - '**/CMakeLists.txt'
       - '**.xml'
+      - 'kinematics_interface.rolling.repos'
+      - 'kinematics_interface.lyrical.repos'
   push: *event
 
 concurrency:
@@ -32,8 +34,10 @@ jobs:
     uses: ros-controls/ros2_control_ci/.github/workflows/reusable-ros-tooling-win-build.yml@robostack-windows
     with:
       ros_distro: rolling
+      upstream_workspace: kinematics_interface.rolling.repos
 
   binary-windows-lyrical:
     uses: ros-controls/ros2_control_ci/.github/workflows/reusable-ros-tooling-win-build.yml@robostack-windows
     with:
       ros_distro: lyrical
+      upstream_workspace: kinematics_interface.lyrical.repos
