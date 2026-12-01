@@ -415,7 +415,7 @@ bool KinematicsInterfacePinocchio::calculate_frame_difference(
   Eigen::Matrix<double, 7, 1> & x_a, Eigen::Matrix<double, 7, 1> & x_b, double dt,
   Eigen::Matrix<double, 6, 1> & delta_x)
 {
-  std::lock_guard<RecursiveMutex> lock(mutex_);
+  // no lock: this only uses its arguments, no member state
   // verify inputs
   if (!verify_period(dt))
   {
