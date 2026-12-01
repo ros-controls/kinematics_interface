@@ -18,6 +18,11 @@ on:
       - '**/package.xml'
       - '**/CMakeLists.txt'
       - '**.xml'
+<<<<<<< HEAD
+=======
+      - 'kinematics_interface.rolling.repos'
+      - 'kinematics_interface.lyrical.repos'
+>>>>>>> 5debcdf (Use RoboStack for Windows builds and add lyrical, jazzy, humble (#355))
   push: *event
 
 concurrency:
@@ -32,4 +37,14 @@ jobs:
     uses: ros-controls/ros2_control_ci/.github/workflows/reusable-ros-tooling-win-build.yml@master
     with:
       ros_distro: rolling
+<<<<<<< HEAD
       pixi_dependencies: typeguard jinja2 libboost-devel compilers octomap cpp-expected
+=======
+      upstream_workspace: kinematics_interface.rolling.repos
+
+  binary-windows-lyrical:
+    uses: ros-controls/ros2_control_ci/.github/workflows/reusable-ros-tooling-win-build.yml@master
+    with:
+      ros_distro: lyrical
+      upstream_workspace: kinematics_interface.lyrical.repos
+>>>>>>> 5debcdf (Use RoboStack for Windows builds and add lyrical, jazzy, humble (#355))
