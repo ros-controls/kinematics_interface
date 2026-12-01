@@ -103,6 +103,22 @@ public:
     rclcpp::Parameter param("base", base);
     node_->set_parameter(param);
   }
+
+  /**
+   * \brief `urdf_` with the revolute joint `joint` turned into a continuous joint.
+  */
+  std::string urdf_with_continuous_joint(const std::string & joint)
+  {
+    const std::string revolute = "<joint name=\"" + joint + "\" type=\"revolute\">";
+    std::string urdf = urdf_;
+    const auto at = urdf.find(revolute);
+    EXPECT_NE(at, std::string::npos);
+    if (at != std::string::npos)
+    {
+      urdf.replace(at, revolute.size(), "<joint name=\"" + joint + "\" type=\"continuous\">");
+    }
+    return urdf;
+  }
 };
 
 TYPED_TEST_SUITE_P(TestPlugin);
@@ -318,6 +334,93 @@ TYPED_TEST_P(TestPlugin, plugin_swapped_base_tip_keeps_chain_consistent)
     end_effector_transform.matrix(), MatrixNear(end_effector_transform_est.matrix(), 1e-4));
 }
 
+TYPED_TEST_P(TestPlugin, plugin_continuous_joint)
+{
+  // A continuous joint is an unlimited revolute joint: it takes one position and gives one
+  // Jacobian column, so the results must match the revolute chain above.
+  const std::string urdf = this->urdf_with_continuous_joint("joint2");
+  this->loadBaseParameter("link1");
+  this->loadTipParameter("link3");
+
+  // initialize the plugin
+  ASSERT_TRUE(this->ik_->initialize(urdf, this->node_->get_node_parameters_interface(), ""));
+
+  Eigen::VectorXd pos(2);
+  pos << 0.5, -0.3;
+
+  // calculate jacobian
+  Eigen::Matrix<double, 6, Eigen::Dynamic> jacobian = Eigen::Matrix<double, 6, 2>::Zero();
+  ASSERT_TRUE(this->ik_->calculate_jacobian(pos, this->end_effector_, jacobian));
+
+  Eigen::Matrix<double, 6, 2> jacobian_est;
+  jacobian_est << 0.0, 0.0,  // vx
+    0.431483, 0.0,           // vy
+    -0.789824, 0.0,          // vz
+    1.0, 1.0,                // wx
+    0.0, 0.0,                // wy
+    0.0, 0.0;                // wz
+  EXPECT_THAT(jacobian, MatrixNear(jacobian_est, 1e-4));
+
+  // calculate link transform
+  Eigen::Isometry3d end_effector_transform;
+  ASSERT_TRUE(
+    this->ik_->calculate_link_transform(pos, this->end_effector_, end_effector_transform));
+
+  Eigen::Isometry3d end_effector_transform_est = Eigen::Isometry3d::Identity();
+  end_effector_transform_est.linear() << 1.0, 0.0, 0.0, 0.0, -0.980067, 0.198669, 0.0, -0.198669,
+    -0.980067;
+  end_effector_transform_est.translation() << 0.0, -0.789824, 0.468517;
+  EXPECT_THAT(
+    end_effector_transform.matrix(), MatrixNear(end_effector_transform_est.matrix(), 1e-4));
+
+  // a joint delta maps to the cartesian delta the jacobian gives, and back
+  Eigen::VectorXd delta_theta(2);
+  delta_theta << 0.1, -0.2;
+  kinematics_interface::Vector6d delta_x;
+  ASSERT_TRUE(this->ik_->convert_joint_deltas_to_cartesian_deltas(
+    pos, delta_theta, this->end_effector_, delta_x));
+  EXPECT_THAT(delta_x, MatrixNear(jacobian_est * delta_theta, 1e-4));
+  Eigen::VectorXd delta_theta_est = Eigen::VectorXd::Zero(2);
+  ASSERT_TRUE(this->ik_->convert_cartesian_deltas_to_joint_deltas(
+    pos, delta_x, this->end_effector_, delta_theta_est));
+  EXPECT_THAT(delta_theta_est, MatrixNear(delta_theta, 0.02));
+}
+
+TYPED_TEST_P(TestPlugin, plugin_continuous_joint_outside_chain)
+{
+  // joint1 is above the chain from link1 to link3, so it is not part of the chain.
+  // Whether it is continuous or revolute must not change the results.
+  this->loadBaseParameter("link1");
+  this->loadTipParameter("link3");
+
+  Eigen::VectorXd pos(2);
+  pos << 0.4, -0.7;
+
+  // reference: the revolute chain
+  ASSERT_TRUE(this->ik_->initialize(this->urdf_, this->node_->get_node_parameters_interface(), ""));
+  Eigen::Matrix<double, 6, Eigen::Dynamic> jacobian_est = Eigen::Matrix<double, 6, 2>::Zero();
+  ASSERT_TRUE(this->ik_->calculate_jacobian(pos, this->end_effector_, jacobian_est));
+  ASSERT_GT(jacobian_est.norm(), 0.1);
+  Eigen::Isometry3d end_effector_transform_est;
+  ASSERT_TRUE(
+    this->ik_->calculate_link_transform(pos, this->end_effector_, end_effector_transform_est));
+
+  auto ik_continuous = std::unique_ptr<kinematics_interface::KinematicsInterface>(
+    this->ik_loader_->createUnmanagedInstance(TypeParam::Name()));
+  ASSERT_TRUE(ik_continuous->initialize(
+    this->urdf_with_continuous_joint("joint1"), this->node_->get_node_parameters_interface(), ""));
+
+  Eigen::Matrix<double, 6, Eigen::Dynamic> jacobian = Eigen::Matrix<double, 6, 2>::Zero();
+  ASSERT_TRUE(ik_continuous->calculate_jacobian(pos, this->end_effector_, jacobian));
+  EXPECT_THAT(jacobian, MatrixNear(jacobian_est, 1e-6));
+
+  Eigen::Isometry3d end_effector_transform;
+  ASSERT_TRUE(
+    ik_continuous->calculate_link_transform(pos, this->end_effector_, end_effector_transform));
+  EXPECT_THAT(
+    end_effector_transform.matrix(), MatrixNear(end_effector_transform_est.matrix(), 1e-6));
+}
+
 TYPED_TEST_P(TestPlugin, plugin_function_std_vector)
 {
   // initialize the plugin
@@ -494,7 +597,8 @@ TYPED_TEST_P(TestPlugin, plugin_no_robot_description)
 REGISTER_TYPED_TEST_SUITE_P(
   TestPlugin, plugin_function_basic, plugin_function_reduced_model_tip,
   plugin_function_reduced_model_base, plugin_jacobian_and_transform_in_root_frame,
-  plugin_swapped_base_tip_keeps_chain_consistent, plugin_function_std_vector,
+  plugin_swapped_base_tip_keeps_chain_consistent, plugin_continuous_joint,
+  plugin_continuous_joint_outside_chain, plugin_function_std_vector,
   plugin_calculate_frame_difference, plugin_calculate_frame_difference_std_vector,
   plugin_calculate_frame_difference_rotated_base, incorrect_parameters, incorrect_input_sizes,
   plugin_no_robot_description);
