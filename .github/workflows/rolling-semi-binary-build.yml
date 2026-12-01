@@ -58,3 +58,5 @@ jobs:
       c_compiler: clang
       cxx_compiler: clang++
       not_test_build: true
+      # TODO: remove, test docker images of https://github.com/ros-controls/ros2_control_ci/pull/983
+      docker_image_tag_suffix: -pr-983
