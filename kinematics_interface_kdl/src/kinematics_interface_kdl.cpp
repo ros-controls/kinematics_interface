@@ -25,6 +25,7 @@ bool KinematicsInterfaceKDL::initialize(
   std::shared_ptr<rclcpp::node_interfaces::NodeParametersInterface> parameters_interface,
   const std::string & param_namespace)
 {
+  std::lock_guard<RecursiveMutex> lock(mutex_);
   // track initialization plugin
   initialized = true;
 
@@ -160,6 +161,7 @@ bool KinematicsInterfaceKDL::convert_joint_deltas_to_cartesian_deltas(
   const Eigen::Matrix<double, Eigen::Dynamic, 1> & delta_theta, const std::string & link_name,
   Eigen::Matrix<double, 6, 1> & delta_x)
 {
+  std::lock_guard<RecursiveMutex> lock(mutex_);
   // verify inputs
   if (
     !verify_initialized() || !verify_joint_vector(joint_pos) || !verify_link_name(link_name) ||
@@ -184,6 +186,7 @@ bool KinematicsInterfaceKDL::convert_cartesian_deltas_to_joint_deltas(
   const Eigen::Matrix<double, 6, 1> & delta_x, const std::string & link_name,
   Eigen::Matrix<double, Eigen::Dynamic, 1> & delta_theta)
 {
+  std::lock_guard<RecursiveMutex> lock(mutex_);
   // verify inputs
   if (
     !verify_initialized() || !verify_joint_vector(joint_pos) || !verify_link_name(link_name) ||
@@ -208,6 +211,7 @@ bool KinematicsInterfaceKDL::calculate_jacobian(
   const Eigen::Matrix<double, Eigen::Dynamic, 1> & joint_pos, const std::string & link_name,
   Eigen::Matrix<double, 6, Eigen::Dynamic> & jacobian)
 {
+  std::lock_guard<RecursiveMutex> lock(mutex_);
   // verify inputs
   if (
     !verify_initialized() || !verify_joint_vector(joint_pos) || !verify_link_name(link_name) ||
@@ -231,6 +235,7 @@ bool KinematicsInterfaceKDL::calculate_jacobian_inverse(
   const Eigen::Matrix<double, Eigen::Dynamic, 1> & joint_pos, const std::string & link_name,
   Eigen::Matrix<double, Eigen::Dynamic, 6> & jacobian_inverse)
 {
+  std::lock_guard<RecursiveMutex> lock(mutex_);
   // verify inputs
   if (
     !verify_initialized() || !verify_joint_vector(joint_pos) || !verify_link_name(link_name) ||
@@ -260,6 +265,7 @@ bool KinematicsInterfaceKDL::calculate_link_transform(
   const Eigen::Matrix<double, Eigen::Dynamic, 1> & joint_pos, const std::string & link_name,
   Eigen::Isometry3d & transform)
 {
+  std::lock_guard<RecursiveMutex> lock(mutex_);
   // verify inputs
   if (!verify_initialized() || !verify_joint_vector(joint_pos) || !verify_link_name(link_name))
   {
@@ -280,8 +286,41 @@ bool KinematicsInterfaceKDL::calculate_link_transform(
   }
 
   // create forward kinematics solver
+<<<<<<< HEAD
   fk_pos_solver_->JntToCart(q_, frame_, link_name_map_[link_name]);
   tf2::transformKDLToEigen(frame_, transform);
+=======
+  fk_pos_solver_->JntToCart(q_, frames_(0), link_name_map_[link_name]);
+  tf2::transformKDLToEigen(frames_(0), transform);
+  return true;
+}
+
+bool KinematicsInterfaceKDL::calculate_frame_difference(
+  Eigen::Matrix<double, 7, 1> & x_a, Eigen::Matrix<double, 7, 1> & x_b, double dt,
+  Eigen::Matrix<double, 6, 1> & delta_x)
+{
+  std::lock_guard<RecursiveMutex> lock(mutex_);
+  // verify inputs
+  if (!verify_period(dt))
+  {
+    RCLCPP_ERROR(LOGGER, "Input verification failed in '%s'", FUNCTION_SIGNATURE);
+    return false;
+  }
+
+  // get frames
+  frames_(0) = KDL::Frame(
+    KDL::Rotation::Quaternion(x_a(3), x_a(4), x_a(5), x_a(6)), KDL::Vector(x_a(0), x_a(1), x_a(2)));
+  frames_(1) = KDL::Frame(
+    KDL::Rotation::Quaternion(x_b(3), x_b(4), x_b(5), x_b(6)), KDL::Vector(x_b(0), x_b(1), x_b(2)));
+
+  // compute the difference
+  delta_x_ = KDL::diff(frames_(0), frames_(1), dt);
+  for (size_t i = 0; i < 6; ++i)
+  {
+    delta_x(static_cast<Eigen::Index>(i)) = delta_x_[static_cast<int>(i)];
+  }
+
+>>>>>>> 7bd1d61 (Add recursive mutex to KDL and Pinocchio plugins (#340))
   return true;
 }
 
