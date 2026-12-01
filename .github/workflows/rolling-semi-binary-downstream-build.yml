@@ -16,16 +16,17 @@ on:
       - '.github/workflows/rolling-semi-binary-downstream-build.yml'
       - '**/package.xml'
       - '**/CMakeLists.txt'
-      - 'kinematics_interface.kilted.repos'
       - 'kinematics_interface.lyrical.repos'
       - 'kinematics_interface.rolling.repos'
-      - 'ros_controls.kilted.repos'
       - 'ros_controls.lyrical.repos'
       - 'ros_controls.rolling.repos'
       - '**.xml'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # PR runs share a group per PR, so a new push cancels the superseded run.
+  # All other runs (push, schedule, manual) get a unique group: a group holds only one
+  # pending run, so sharing one would silently drop queued branch/scheduled runs.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -34,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ROS_DISTRO: [kilted, lyrical, rolling]
+        ROS_DISTRO: [lyrical, rolling]
     with:
       ros_distro: ${{ matrix.ROS_DISTRO }}
       ros_repo: testing
