@@ -18,8 +18,11 @@
 #define KINEMATICS_INTERFACE_COMMON_TESTS_HPP_
 
 #include <gmock/gmock.h>
+#include <atomic>
+#include <cmath>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "kinematics_interface/kinematics_interface.hpp"
@@ -594,6 +597,108 @@ TYPED_TEST_P(TestPlugin, plugin_no_robot_description)
   ASSERT_FALSE(this->ik_->initialize("", this->node_->get_node_parameters_interface(), ""));
 }
 
+TYPED_TEST_P(TestPlugin, plugin_is_thread_safe)
+{
+  this->loadTipParameter("link3");
+  ASSERT_TRUE(this->ik_->initialize(this->urdf_, this->node_->get_node_parameters_interface(), ""));
+
+  // Each thread uses its own joint configuration; the plugin shares internal buffers, so without
+  // a lock concurrent calls overwrite each other's state and results deviate from the serial ones.
+  constexpr int kThreads = 4;
+  constexpr int kIterations = 2000;
+  std::vector<Eigen::VectorXd> positions;
+  std::vector<Eigen::Matrix<double, 6, Eigen::Dynamic>> expected;
+  for (int t = 0; t < kThreads; ++t)
+  {
+    positions.push_back(Eigen::VectorXd::Constant(3, 0.3 * (t + 1)));
+    Eigen::Matrix<double, 6, Eigen::Dynamic> jac = Eigen::Matrix<double, 6, 3>::Zero();
+    ASSERT_TRUE(this->ik_->calculate_jacobian(positions[t], this->end_effector_, jac));
+    expected.push_back(jac);
+  }
+
+  std::vector<Eigen::Matrix<double, Eigen::Dynamic, 6>> expected_inverse;
+  std::vector<Eigen::MatrixXd> expected_transform;
+  std::vector<Eigen::VectorXd> expected_delta_theta;
+  std::vector<kinematics_interface::Vector6d> expected_delta_x;
+  std::vector<Eigen::Matrix<double, 7, 1>> frames_b;
+  std::vector<kinematics_interface::Vector6d> expected_frame_diff;
+  const kinematics_interface::Vector6d delta_x_in =
+    (kinematics_interface::Vector6d() << 0.1, 0.2, 0.3, 0.01, 0.02, 0.03).finished();
+  Eigen::Matrix<double, 7, 1> frame_a;
+  frame_a << 0, 1, 0, 0, 0, 0, 1;
+  for (int t = 0; t < kThreads; ++t)
+  {
+    Eigen::Matrix<double, Eigen::Dynamic, 6> jac_inv = Eigen::Matrix<double, 3, 6>::Zero();
+    Eigen::Isometry3d tf;
+    ASSERT_TRUE(this->ik_->calculate_jacobian_inverse(positions[t], this->end_effector_, jac_inv));
+    ASSERT_TRUE(this->ik_->calculate_link_transform(positions[t], this->end_effector_, tf));
+    expected_inverse.push_back(jac_inv);
+    expected_transform.push_back(tf.matrix());
+
+    Eigen::VectorXd delta_theta = Eigen::VectorXd::Zero(3);
+    ASSERT_TRUE(this->ik_->convert_cartesian_deltas_to_joint_deltas(
+      positions[t], delta_x_in, this->end_effector_, delta_theta));
+    expected_delta_theta.push_back(delta_theta);
+    kinematics_interface::Vector6d delta_x = kinematics_interface::Vector6d::Zero();
+    ASSERT_TRUE(this->ik_->convert_joint_deltas_to_cartesian_deltas(
+      positions[t], positions[t], this->end_effector_, delta_x));
+    expected_delta_x.push_back(delta_x);
+
+    // rotation of 0.3 * (t + 1) rad around z, so each thread computes a different difference
+    const double half_angle = 0.15 * (t + 1);
+    Eigen::Matrix<double, 7, 1> frame_b;
+    frame_b << t + 1.0, 0, 0, 0, 0, std::sin(half_angle), std::cos(half_angle);
+    Eigen::Matrix<double, 7, 1> a = frame_a;
+    kinematics_interface::Vector6d frame_diff = kinematics_interface::Vector6d::Zero();
+    ASSERT_TRUE(this->ik_->calculate_frame_difference(a, frame_b, 1.0, frame_diff));
+    frames_b.push_back(frame_b);
+    expected_frame_diff.push_back(frame_diff);
+  }
+
+  std::atomic<int> failures{0};
+  std::vector<std::thread> threads;
+  for (int t = 0; t < kThreads; ++t)
+  {
+    threads.emplace_back(
+      [&, t]()
+      {
+        Eigen::Matrix<double, 6, Eigen::Dynamic> jac = Eigen::Matrix<double, 6, 3>::Zero();
+        Eigen::Matrix<double, Eigen::Dynamic, 6> jac_inv = Eigen::Matrix<double, 3, 6>::Zero();
+        Eigen::Isometry3d tf;
+        Eigen::VectorXd delta_theta = Eigen::VectorXd::Zero(3);
+        kinematics_interface::Vector6d delta_x, frame_diff;
+        Eigen::Matrix<double, 7, 1> a = frame_a;
+        Eigen::Matrix<double, 7, 1> b = frames_b[t];
+        for (int i = 0; i < kIterations; ++i)
+        {
+          if (
+            !this->ik_->calculate_jacobian(positions[t], this->end_effector_, jac) ||
+            !jac.isApprox(expected[t], 1e-9) ||
+            !this->ik_->calculate_jacobian_inverse(positions[t], this->end_effector_, jac_inv) ||
+            !jac_inv.isApprox(expected_inverse[t], 1e-9) ||
+            !this->ik_->calculate_link_transform(positions[t], this->end_effector_, tf) ||
+            !tf.matrix().isApprox(expected_transform[t], 1e-9) ||
+            !this->ik_->convert_cartesian_deltas_to_joint_deltas(
+              positions[t], delta_x_in, this->end_effector_, delta_theta) ||
+            !delta_theta.isApprox(expected_delta_theta[t], 1e-9) ||
+            !this->ik_->convert_joint_deltas_to_cartesian_deltas(
+              positions[t], positions[t], this->end_effector_, delta_x) ||
+            !delta_x.isApprox(expected_delta_x[t], 1e-9) ||
+            !this->ik_->calculate_frame_difference(a, b, 1.0, frame_diff) ||
+            !frame_diff.isApprox(expected_frame_diff[t], 1e-9))
+          {
+            ++failures;
+          }
+        }
+      });
+  }
+  for (auto & th : threads)
+  {
+    th.join();
+  }
+  EXPECT_EQ(failures.load(), 0);
+}
+
 REGISTER_TYPED_TEST_SUITE_P(
   TestPlugin, plugin_function_basic, plugin_function_reduced_model_tip,
   plugin_function_reduced_model_base, plugin_jacobian_and_transform_in_root_frame,
@@ -601,6 +706,6 @@ REGISTER_TYPED_TEST_SUITE_P(
   plugin_continuous_joint_outside_chain, plugin_function_std_vector,
   plugin_calculate_frame_difference, plugin_calculate_frame_difference_std_vector,
   plugin_calculate_frame_difference_rotated_base, incorrect_parameters, incorrect_input_sizes,
-  plugin_no_robot_description);
+  plugin_no_robot_description, plugin_is_thread_safe);
 
 #endif  // KINEMATICS_INTERFACE_COMMON_TESTS_HPP_
