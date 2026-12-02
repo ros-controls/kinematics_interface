@@ -252,6 +252,9 @@ bool KinematicsInterfacePinocchio::initialize(
 void KinematicsInterfacePinocchio::compute_jacobian_in_root_frame(
   const Eigen::VectorXd & q, const pinocchio::FrameIndex frame_id)
 {
+  // computeFrameJacobian only writes the columns of the joints that move the frame, so clear the
+  // others: joints after the frame must give zero columns, not those of the previous call.
+  jacobian_.setZero();
   // The LOCAL_WORLD_ALIGNED Jacobian uses the frame origin as its reference point
   // but expresses its axes in the URDF universe frame. Rotate the linear and angular blocks
   // by R_root^T so the axes are aligned with the chain-root frame, matching KDL. When the
