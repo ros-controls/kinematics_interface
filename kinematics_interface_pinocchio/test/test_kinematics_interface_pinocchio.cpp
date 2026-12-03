@@ -41,11 +41,7 @@ TEST_F(TestPluginPinocchio, refuses_planar_joint_in_chain)
   // A planar joint takes more than one position (nq = 4, nv = 3), so it does not fit a
   // one-position-per-joint vector. Pinocchio-only: kdl_parser turns a planar joint into a
   // fixed one.
-  const std::string revolute = "<joint name=\"joint2\" type=\"revolute\">";
-  std::string urdf = urdf_;
-  const auto at = urdf.find(revolute);
-  ASSERT_NE(at, std::string::npos);
-  urdf.replace(at, revolute.size(), "<joint name=\"joint2\" type=\"planar\">");
+  const std::string urdf = urdf_with_joint_type("joint2", "planar");
   loadBaseParameter("link1");
   loadTipParameter("link3");
 

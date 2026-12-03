@@ -108,9 +108,9 @@ public:
   }
 
   /**
-   * \brief `urdf_` with the revolute joint `joint` turned into a continuous joint.
+   * \brief `urdf_` with the type of the revolute joint `joint` changed to `type`.
   */
-  std::string urdf_with_continuous_joint(const std::string & joint)
+  std::string urdf_with_joint_type(const std::string & joint, const std::string & type)
   {
     const std::string revolute = "<joint name=\"" + joint + "\" type=\"revolute\">";
     std::string urdf = urdf_;
@@ -118,7 +118,7 @@ public:
     EXPECT_NE(at, std::string::npos);
     if (at != std::string::npos)
     {
-      urdf.replace(at, revolute.size(), "<joint name=\"" + joint + "\" type=\"continuous\">");
+      urdf.replace(at, revolute.size(), "<joint name=\"" + joint + "\" type=\"" + type + "\">");
     }
     return urdf;
   }
@@ -341,7 +341,7 @@ TYPED_TEST_P(TestPlugin, plugin_continuous_joint)
 {
   // A continuous joint is an unlimited revolute joint: it takes one position and gives one
   // Jacobian column, so the results must match the revolute chain above.
-  const std::string urdf = this->urdf_with_continuous_joint("joint2");
+  const std::string urdf = this->urdf_with_joint_type("joint2", "continuous");
   this->loadBaseParameter("link1");
   this->loadTipParameter("link3");
 
@@ -411,7 +411,8 @@ TYPED_TEST_P(TestPlugin, plugin_continuous_joint_outside_chain)
   auto ik_continuous = std::unique_ptr<kinematics_interface::KinematicsInterface>(
     this->ik_loader_->createUnmanagedInstance(TypeParam::Name()));
   ASSERT_TRUE(ik_continuous->initialize(
-    this->urdf_with_continuous_joint("joint1"), this->node_->get_node_parameters_interface(), ""));
+    this->urdf_with_joint_type("joint1", "continuous"),
+    this->node_->get_node_parameters_interface(), ""));
 
   Eigen::Matrix<double, 6, Eigen::Dynamic> jacobian = Eigen::Matrix<double, 6, 2>::Zero();
   ASSERT_TRUE(ik_continuous->calculate_jacobian(pos, this->end_effector_, jacobian));
