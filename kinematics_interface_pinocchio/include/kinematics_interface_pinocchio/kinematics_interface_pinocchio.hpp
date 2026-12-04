@@ -113,6 +113,8 @@ private:
 
   pinocchio::Model model_;
   std::shared_ptr<pinocchio::Data> data_;
+  // Pinocchio configuration (size nq). Set it only through set_configuration(), never directly:
+  // a continuous joint takes (cos, sin) here, so joint positions can't be copied in as they are.
   Eigen::VectorXd q_;
   Eigen::MatrixXd jacobian_;
   Eigen::Matrix<double, Eigen::Dynamic, 6> jacobian_inverse_;
