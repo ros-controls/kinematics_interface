@@ -563,15 +563,8 @@ TYPED_TEST_P(TestPlugin, plugin_jacobian_of_link_before_tip)
 REGISTER_TYPED_TEST_SUITE_P(
   TestPlugin, plugin_function_basic, plugin_function_reduced_model_tip,
   plugin_function_reduced_model_base, plugin_jacobian_and_transform_in_root_frame,
-<<<<<<< HEAD
   plugin_function_std_vector, incorrect_parameters, incorrect_input_sizes,
   plugin_swapped_base_tip_keeps_chain_consistent, plugin_no_robot_description,
-  plugin_is_thread_safe);
-=======
-  plugin_swapped_base_tip_keeps_chain_consistent, plugin_function_std_vector,
-  plugin_calculate_frame_difference, plugin_calculate_frame_difference_std_vector,
-  plugin_calculate_frame_difference_rotated_base, incorrect_parameters, incorrect_input_sizes,
-  plugin_no_robot_description, plugin_is_thread_safe, plugin_jacobian_of_link_before_tip);
->>>>>>> e88ca60 (Clear the Pinocchio Jacobian before computing it for a frame (#361))
+  plugin_is_thread_safe, plugin_jacobian_of_link_before_tip);
 
 #endif  // KINEMATICS_INTERFACE_COMMON_TESTS_HPP_
