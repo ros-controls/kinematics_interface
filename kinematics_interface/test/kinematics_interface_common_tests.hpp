@@ -596,12 +596,50 @@ TYPED_TEST_P(TestPlugin, plugin_is_thread_safe)
   EXPECT_EQ(failures.load(), 0);
 }
 
+TYPED_TEST_P(TestPlugin, plugin_jacobian_of_link_before_tip)
+{
+  // joint3 moves link3 but not link2, so the Jacobian of link2 has a zero joint3 column,
+  // also right after the Jacobian of link3 was calculated.
+  this->loadTipParameter("link3");
+  ASSERT_TRUE(this->ik_->initialize(this->urdf_, this->node_->get_node_parameters_interface(), ""));
+
+  Eigen::VectorXd pos(3);
+  pos << 0.3, -0.5, 0.7;
+
+  Eigen::Matrix<double, 6, Eigen::Dynamic> jacobian_tip = Eigen::Matrix<double, 6, 3>::Zero();
+  ASSERT_TRUE(this->ik_->calculate_jacobian(pos, "link3", jacobian_tip));
+  ASSERT_GT(jacobian_tip.col(2).norm(), 0.5);
+
+  Eigen::Matrix<double, 6, Eigen::Dynamic> jacobian = Eigen::Matrix<double, 6, 3>::Zero();
+  ASSERT_TRUE(this->ik_->calculate_jacobian(pos, "link2", jacobian));
+  EXPECT_LT(jacobian.col(2).norm(), 1e-12);
+
+  // the other columns match a chain that ends at link2
+  auto ik_link2 = std::unique_ptr<kinematics_interface::KinematicsInterface>(
+    this->ik_loader_->createUnmanagedInstance(TypeParam::Name()));
+  this->loadTipParameter("link2");
+  ASSERT_TRUE(ik_link2->initialize(this->urdf_, this->node_->get_node_parameters_interface(), ""));
+  Eigen::Matrix<double, 6, Eigen::Dynamic> jacobian_est = Eigen::Matrix<double, 6, 2>::Zero();
+  ASSERT_TRUE(ik_link2->calculate_jacobian(pos.head(2), "link2", jacobian_est));
+  ASSERT_GT(jacobian_est.norm(), 0.5);
+  EXPECT_THAT(Eigen::MatrixXd(jacobian.leftCols(2)), MatrixNear(jacobian_est, 1e-9));
+
+  // a joint3 delta does not move link2, also right after a link3 call
+  ASSERT_TRUE(this->ik_->calculate_jacobian(pos, "link3", jacobian_tip));
+  Eigen::VectorXd delta_theta = Eigen::VectorXd::Zero(3);
+  delta_theta[2] = 1.0;
+  kinematics_interface::Vector6d delta_x;
+  ASSERT_TRUE(
+    this->ik_->convert_joint_deltas_to_cartesian_deltas(pos, delta_theta, "link2", delta_x));
+  EXPECT_LT(delta_x.norm(), 1e-12);
+}
+
 REGISTER_TYPED_TEST_SUITE_P(
   TestPlugin, plugin_function_basic, plugin_function_reduced_model_tip,
   plugin_function_reduced_model_base, plugin_jacobian_and_transform_in_root_frame,
   plugin_swapped_base_tip_keeps_chain_consistent, plugin_function_std_vector,
   plugin_calculate_frame_difference, plugin_calculate_frame_difference_std_vector,
   plugin_calculate_frame_difference_rotated_base, incorrect_parameters, incorrect_input_sizes,
-  plugin_no_robot_description, plugin_is_thread_safe);
+  plugin_no_robot_description, plugin_is_thread_safe, plugin_jacobian_of_link_before_tip);
 
 #endif  // KINEMATICS_INTERFACE_COMMON_TESTS_HPP_
