@@ -86,6 +86,12 @@ private:
   void compute_jacobian_in_root_frame(
     const Eigen::VectorXd & q, const pinocchio::FrameIndex frame_id);
 
+  /// \brief Fill `q_` with the Pinocchio configuration for one position per joint.
+  ///        A continuous joint takes (cos, sin) in the configuration, so nq can exceed nv.
+  void set_configuration(const Eigen::VectorXd & joint_pos);
+  /// \brief True for a continuous joint, which Pinocchio stores as (cos, sin).
+  bool is_continuous(const pinocchio::JointIndex jid) const;
+
   // verification methods
   bool verify_initialized();
   bool verify_link_name(const std::string & link_name);
@@ -107,6 +113,8 @@ private:
 
   pinocchio::Model model_;
   std::shared_ptr<pinocchio::Data> data_;
+  // Pinocchio configuration (size nq). Set it only through set_configuration(), never directly:
+  // a continuous joint takes (cos, sin) here, so joint positions can't be copied in as they are.
   Eigen::VectorXd q_;
   Eigen::MatrixXd jacobian_;
   Eigen::Matrix<double, Eigen::Dynamic, 6> jacobian_inverse_;
