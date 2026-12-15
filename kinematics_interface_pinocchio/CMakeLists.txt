@@ -51,6 +51,10 @@ if(BUILD_TESTING)
     kinematics_interface_pinocchio
     ros2_control_test_assets::ros2_control_test_assets
   )
+  # class_loader warns when the plugin library is linked into the test and loaded again by pluginlib
+  set_tests_properties(test_kinematics_interface_pinocchio PROPERTIES
+    FAIL_REGULAR_EXPRESSION "A namespace collision has occurred with plugin factory"
+  )
 endif()
 
 install(
