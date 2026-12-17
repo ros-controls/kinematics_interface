@@ -2,6 +2,12 @@
 Changelog for package kinematics_interface
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Pass Eigen3 to ament_export_dependencies (backport `#165 <https://github.com/ros-controls/kinematics_interface/issues/165>`_) (`#369 <https://github.com/ros-controls/kinematics_interface/issues/369>`_)
+* Export all symbols on Windows (humble) (`#357 <https://github.com/ros-controls/kinematics_interface/issues/357>`_)
+* Contributors: Christoph Fröhlich, mergify[bot]
+
 0.4.3 (2026-11-01)
 ------------------
 * Add missing dependency on rclcpp (backport `#289 <https://github.com/ros-controls/kinematics_interface/issues/289>`_) (`#295 <https://github.com/ros-controls/kinematics_interface/issues/295>`_)
