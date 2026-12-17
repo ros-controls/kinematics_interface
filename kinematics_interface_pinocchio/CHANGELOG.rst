@@ -2,8 +2,8 @@
 Changelog for package kinematics_interface_pinocchio
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+2.4.4 (2026-12-17)
+------------------
 * Do not link the Pinocchio plugin library into its test (`#367 <https://github.com/ros-controls/kinematics_interface/issues/367>`_)
 * Take one position per continuous joint in the Pinocchio plugin (`#350 <https://github.com/ros-controls/kinematics_interface/issues/350>`_)
 * Clear the Pinocchio Jacobian before computing it for a frame (`#361 <https://github.com/ros-controls/kinematics_interface/issues/361>`_)
