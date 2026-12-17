@@ -2,6 +2,11 @@
 Changelog for package kinematics_interface_kdl
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Add recursive mutex to KDL and Pinocchio plugins (`#340 <https://github.com/ros-controls/kinematics_interface/issues/340>`_)
+* Contributors: Sai Kishor Kothakota
+
 2.4.3 (2026-11-01)
 ------------------
 * Fix swap in kinematic chain (`#319 <https://github.com/ros-controls/kinematics_interface/issues/319>`_)

@@ -2,6 +2,14 @@
 Changelog for package kinematics_interface_pinocchio
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Do not link the Pinocchio plugin library into its test (`#367 <https://github.com/ros-controls/kinematics_interface/issues/367>`_)
+* Take one position per continuous joint in the Pinocchio plugin (`#350 <https://github.com/ros-controls/kinematics_interface/issues/350>`_)
+* Clear the Pinocchio Jacobian before computing it for a frame (`#361 <https://github.com/ros-controls/kinematics_interface/issues/361>`_)
+* Add recursive mutex to KDL and Pinocchio plugins (`#340 <https://github.com/ros-controls/kinematics_interface/issues/340>`_)
+* Contributors: Christoph Fröhlich, Rahul Seervi, Sai Kishor Kothakota
+
 2.4.3 (2026-11-01)
 ------------------
 * Fix swap in kinematic chain (`#319 <https://github.com/ros-controls/kinematics_interface/issues/319>`_)
