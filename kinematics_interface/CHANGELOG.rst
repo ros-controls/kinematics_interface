@@ -2,8 +2,8 @@
 Changelog for package kinematics_interface
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+1.7.3 (2026-12-17)
+------------------
 * Take one position per continuous joint in the Pinocchio plugin (backport `#350 <https://github.com/ros-controls/kinematics_interface/issues/350>`_) (`#364 <https://github.com/ros-controls/kinematics_interface/issues/364>`_)
 * Clear the Pinocchio Jacobian before computing it for a frame (backport `#361 <https://github.com/ros-controls/kinematics_interface/issues/361>`_) (`#363 <https://github.com/ros-controls/kinematics_interface/issues/363>`_)
 * Add recursive mutex to KDL and Pinocchio plugins (backport `#340 <https://github.com/ros-controls/kinematics_interface/issues/340>`_) (`#356 <https://github.com/ros-controls/kinematics_interface/issues/356>`_)
