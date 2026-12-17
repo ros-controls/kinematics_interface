@@ -2,8 +2,8 @@
 Changelog for package kinematics_interface_kdl
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+0.4.4 (2026-12-17)
+------------------
 * Pass Eigen3 to ament_export_dependencies (backport `#165 <https://github.com/ros-controls/kinematics_interface/issues/165>`_) (`#369 <https://github.com/ros-controls/kinematics_interface/issues/369>`_)
 * Export all symbols on Windows (humble) (`#357 <https://github.com/ros-controls/kinematics_interface/issues/357>`_)
 * Contributors: Christoph Fröhlich, mergify[bot]
