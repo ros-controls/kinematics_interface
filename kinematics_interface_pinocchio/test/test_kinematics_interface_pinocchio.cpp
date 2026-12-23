@@ -33,3 +33,17 @@ struct PluginPinocchio
 using KinematicsInterfacePinocchioTestTypes = ::testing::Types<PluginPinocchio>;
 INSTANTIATE_TYPED_TEST_SUITE_P(
   PluginTestPinocchio, TestPlugin, KinematicsInterfacePinocchioTestTypes);
+
+using TestPluginPinocchio = TestPlugin<PluginPinocchio>;
+
+TEST_F(TestPluginPinocchio, refuses_planar_joint_in_chain)
+{
+  // A planar joint takes more than one position (nq = 4, nv = 3), so it does not fit a
+  // one-position-per-joint vector. Pinocchio-only: kdl_parser turns a planar joint into a
+  // fixed one.
+  const std::string urdf = urdf_with_joint_type("joint2", "planar");
+  loadBaseParameter("link1");
+  loadTipParameter("link3");
+
+  ASSERT_FALSE(ik_->initialize(urdf, node_->get_node_parameters_interface(), ""));
+}

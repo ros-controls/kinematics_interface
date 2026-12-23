@@ -13,15 +13,31 @@ on:
       - '**.cpp'
       - '**.py'
       - '**.yaml'
+      - '!.pre-commit-config.yaml'
       - '.github/workflows/rolling-semi-binary-build-win.yml'
       - '**/package.xml'
       - '**/CMakeLists.txt'
       - '**.xml'
+      - 'kinematics_interface.rolling.repos'
+      - 'kinematics_interface.lyrical.repos'
   push: *event
+
+concurrency:
+  # PR runs share a group per PR, so a new push cancels the superseded run.
+  # All other runs (push, schedule, manual) get a unique group: a group holds only one
+  # pending run, so sharing one would silently drop queued branch/scheduled runs.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   binary-windows:
     uses: ros-controls/ros2_control_ci/.github/workflows/reusable-ros-tooling-win-build.yml@master
     with:
       ros_distro: rolling
-      pixi_dependencies: typeguard jinja2 boost compilers octomap cpp-expected
+      upstream_workspace: kinematics_interface.rolling.repos
+
+  binary-windows-lyrical:
+    uses: ros-controls/ros2_control_ci/.github/workflows/reusable-ros-tooling-win-build.yml@master
+    with:
+      ros_distro: lyrical
+      upstream_workspace: kinematics_interface.lyrical.repos

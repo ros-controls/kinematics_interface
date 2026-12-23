@@ -16,6 +16,7 @@
 
 #include "kinematics_interface_pinocchio/kinematics_interface_pinocchio.hpp"
 
+#include <cmath>
 #include <queue>
 #include <unordered_set>
 
@@ -28,6 +29,7 @@ bool KinematicsInterfacePinocchio::initialize(
   std::shared_ptr<rclcpp::node_interfaces::NodeParametersInterface> parameters_interface,
   const std::string & param_namespace)
 {
+  std::lock_guard<RecursiveMutex> lock(mutex_);
   // track initialization plugin
   initialized = true;
 
@@ -201,6 +203,7 @@ bool KinematicsInterfacePinocchio::initialize(
     else
     {
       std::swap(root_name_, end_effector_name);
+      std::swap(base_joint_id, tool_joint_id);
       RCLCPP_WARN(LOGGER, "Swapping tool and base frame");
     }
   }
@@ -222,14 +225,36 @@ bool KinematicsInterfacePinocchio::initialize(
       locked_joints.push_back(jid);
     }
   }
-  Eigen::VectorXd q_fixed =
-    Eigen::VectorXd::Zero(full_model.nq);  // actual value is not important for kinematics
+  // the value is not important for kinematics, but it must be valid: zeros are not a rotation
+  // for a continuous joint, whose configuration is (cos, sin)
+  const Eigen::VectorXd q_fixed = pinocchio::neutral(full_model);
   model_ = pinocchio::buildReducedModel(full_model, locked_joints, q_fixed);
+
+  // store the chain-root frame id in the reduced model (after any base/tip swap). Jacobians
+  // and link transforms are expressed relative to this frame.
+  if (!model_.existFrame(root_name_))
+  {
+    RCLCPP_ERROR(LOGGER, "Chain root '%s' not found in the reduced model", root_name_.c_str());
+    return false;
+  }
+  root_frame_id_ = model_.getFrameId(root_name_);
 
   // allocate dynamic memory
   data_ = std::make_shared<pinocchio::Data>(model_);
-  num_joints_ = static_cast<Eigen::Index>(model_.nq);
-  q_.resize(num_joints_);
+  // one position per joint, as in KDL; a continuous joint has nq = 2 but nv = 1
+  for (pinocchio::JointIndex jid = 1; jid < static_cast<pinocchio::JointIndex>(model_.njoints);
+       ++jid)
+  {
+    if (model_.nqs[jid] != model_.nvs[jid] && !is_continuous(jid))
+    {
+      RCLCPP_ERROR(
+        LOGGER, "Joint '%s' is not revolute, continuous or prismatic.", model_.names[jid].c_str());
+      initialized = false;  // the joint vector size below was not set up
+      return false;
+    }
+  }
+  num_joints_ = static_cast<Eigen::Index>(model_.nv);
+  q_.resize(model_.nq);
   I = Eigen::MatrixXd(num_joints_, num_joints_);
   I.setIdentity();
   jacobian_.resize(6, num_joints_);
@@ -238,11 +263,54 @@ bool KinematicsInterfacePinocchio::initialize(
   return true;
 }
 
+void KinematicsInterfacePinocchio::compute_jacobian_in_root_frame(
+  const Eigen::VectorXd & q, const pinocchio::FrameIndex frame_id)
+{
+  // computeFrameJacobian only writes the columns of the joints that move the frame, so clear the
+  // others: joints after the frame must give zero columns, not those of the previous call.
+  jacobian_.setZero();
+  // The LOCAL_WORLD_ALIGNED Jacobian uses the frame origin as its reference point
+  // but expresses its axes in the URDF universe frame. Rotate the linear and angular blocks
+  // by R_root^T so the axes are aligned with the chain-root frame, matching KDL. When the
+  // chain root is the universe, R_root is the identity and this is a no-op.
+  pinocchio::computeFrameJacobian(
+    model_, *data_, q, frame_id, pinocchio::LOCAL_WORLD_ALIGNED, jacobian_);
+  pinocchio::updateFramePlacement(model_, *data_, root_frame_id_);
+  const Eigen::Matrix3d R_root_T = data_->oMf[root_frame_id_].rotation().transpose();
+  jacobian_.topRows<3>() = R_root_T * jacobian_.topRows<3>();
+  jacobian_.bottomRows<3>() = R_root_T * jacobian_.bottomRows<3>();
+}
+
+bool KinematicsInterfacePinocchio::is_continuous(const pinocchio::JointIndex jid) const
+{
+  return model_.nqs[jid] == 2 && model_.nvs[jid] == 1;
+}
+
+void KinematicsInterfacePinocchio::set_configuration(const Eigen::VectorXd & joint_pos)
+{
+  for (pinocchio::JointIndex jid = 1; jid < static_cast<pinocchio::JointIndex>(model_.njoints);
+       ++jid)
+  {
+    const auto idx_q = model_.idx_qs[jid];
+    const auto idx_v = model_.idx_vs[jid];
+    if (is_continuous(jid))
+    {
+      q_[idx_q] = std::cos(joint_pos[idx_v]);
+      q_[idx_q + 1] = std::sin(joint_pos[idx_v]);
+    }
+    else  // nq == nv, checked in initialize()
+    {
+      q_.segment(idx_q, model_.nqs[jid]) = joint_pos.segment(idx_v, model_.nvs[jid]);
+    }
+  }
+}
+
 bool KinematicsInterfacePinocchio::convert_joint_deltas_to_cartesian_deltas(
   const Eigen::Matrix<double, Eigen::Dynamic, 1> & joint_pos,
   const Eigen::Matrix<double, Eigen::Dynamic, 1> & delta_theta, const std::string & link_name,
   Eigen::Matrix<double, 6, 1> & delta_x)
 {
+  std::lock_guard<RecursiveMutex> lock(mutex_);
   // verify inputs
   if (
     !verify_initialized() || !verify_joint_vector(joint_pos) || !verify_link_name(link_name) ||
@@ -253,11 +321,11 @@ bool KinematicsInterfacePinocchio::convert_joint_deltas_to_cartesian_deltas(
   }
 
   // get joint array
-  q_ = joint_pos;
+  set_configuration(joint_pos);
 
-  // calculate Jacobian
+  // calculate Jacobian (expressed in the chain-root frame)
   const auto ee_frame_id = model_.getFrameId(link_name);
-  pinocchio::computeFrameJacobian(model_, *data_, q_, ee_frame_id, jacobian_);
+  compute_jacobian_in_root_frame(q_, ee_frame_id);
   delta_x = jacobian_ * delta_theta;
 
   return true;
@@ -268,6 +336,7 @@ bool KinematicsInterfacePinocchio::convert_cartesian_deltas_to_joint_deltas(
   const Eigen::Matrix<double, 6, 1> & delta_x, const std::string & link_name,
   Eigen::Matrix<double, Eigen::Dynamic, 1> & delta_theta)
 {
+  std::lock_guard<RecursiveMutex> lock(mutex_);
   // verify inputs
   if (
     !verify_initialized() || !verify_joint_vector(joint_pos) || !verify_link_name(link_name) ||
@@ -292,6 +361,7 @@ bool KinematicsInterfacePinocchio::calculate_jacobian(
   const Eigen::Matrix<double, Eigen::Dynamic, 1> & joint_pos, const std::string & link_name,
   Eigen::Matrix<double, 6, Eigen::Dynamic> & jacobian)
 {
+  std::lock_guard<RecursiveMutex> lock(mutex_);
   // verify inputs
   if (
     !verify_initialized() || !verify_joint_vector(joint_pos) || !verify_link_name(link_name) ||
@@ -302,11 +372,11 @@ bool KinematicsInterfacePinocchio::calculate_jacobian(
   }
 
   // get joint array
-  q_ = joint_pos;
+  set_configuration(joint_pos);
 
-  // calculate Jacobian
+  // calculate Jacobian (expressed in the chain-root frame)
   const auto ee_frame_id = model_.getFrameId(link_name);
-  pinocchio::computeFrameJacobian(model_, *data_, q_, ee_frame_id, jacobian_);
+  compute_jacobian_in_root_frame(q_, ee_frame_id);
   jacobian = jacobian_;
 
   return true;
@@ -316,6 +386,7 @@ bool KinematicsInterfacePinocchio::calculate_jacobian_inverse(
   const Eigen::Matrix<double, Eigen::Dynamic, 1> & joint_pos, const std::string & link_name,
   Eigen::Matrix<double, Eigen::Dynamic, 6> & jacobian_inverse)
 {
+  std::lock_guard<RecursiveMutex> lock(mutex_);
   // verify inputs
   if (
     !verify_initialized() || !verify_joint_vector(joint_pos) || !verify_link_name(link_name) ||
@@ -326,11 +397,11 @@ bool KinematicsInterfacePinocchio::calculate_jacobian_inverse(
   }
 
   // get joint array
-  q_ = joint_pos;
+  set_configuration(joint_pos);
 
-  // calculate Jacobian
+  // calculate Jacobian (expressed in the chain-root frame)
   const auto ee_frame_id = model_.getFrameId(link_name);
-  pinocchio::computeFrameJacobian(model_, *data_, q_, ee_frame_id, jacobian_);
+  compute_jacobian_in_root_frame(q_, ee_frame_id);
   // damped inverse
   jacobian_inverse_ =
     (jacobian_.transpose() * jacobian_ + alpha * I).inverse() * jacobian_.transpose();
@@ -345,6 +416,7 @@ bool KinematicsInterfacePinocchio::calculate_link_transform(
   const Eigen::Matrix<double, Eigen::Dynamic, 1> & joint_pos, const std::string & link_name,
   Eigen::Isometry3d & transform)
 {
+  std::lock_guard<RecursiveMutex> lock(mutex_);
   // verify inputs
   if (!verify_initialized() || !verify_joint_vector(joint_pos) || !verify_link_name(link_name))
   {
@@ -358,7 +430,7 @@ bool KinematicsInterfacePinocchio::calculate_link_transform(
   }
 
   // get joint array
-  q_ = joint_pos;
+  set_configuration(joint_pos);
 
   // reset transform_vec
   transform.setIdentity();
@@ -369,15 +441,14 @@ bool KinematicsInterfacePinocchio::calculate_link_transform(
     return true;
   }
 
-  // calculate Jacobian
   const auto ee_frame_id = model_.getFrameId(link_name);
 
-  // Perform forward kinematics and get a transform.
+  // Perform forward kinematics and express the link pose relative to the chain-root frame
   pinocchio::framesForwardKinematics(model_, *data_, q_);
-  frame_tf_ = data_->oMf[ee_frame_id].toHomogeneousMatrix();
+  const pinocchio::SE3 root_M_link = data_->oMf[root_frame_id_].actInv(data_->oMf[ee_frame_id]);
 
-  transform.linear() = frame_tf_.block<3, 3>(0, 0);
-  transform.translation() = frame_tf_.block<3, 1>(0, 3);
+  transform.linear() = root_M_link.rotation();
+  transform.translation() = root_M_link.translation();
   return true;
 }
 
@@ -385,6 +456,7 @@ bool KinematicsInterfacePinocchio::calculate_frame_difference(
   Eigen::Matrix<double, 7, 1> & x_a, Eigen::Matrix<double, 7, 1> & x_b, double dt,
   Eigen::Matrix<double, 6, 1> & delta_x)
 {
+  // no lock: this only uses its arguments, no member state
   // verify inputs
   if (!verify_period(dt))
   {
@@ -405,13 +477,14 @@ bool KinematicsInterfacePinocchio::calculate_frame_difference(
   const Eigen::Matrix3d R_a = q_a.toRotationMatrix();
   const Eigen::Matrix3d R_b = q_b.toRotationMatrix();
 
-  // KDL-like behaviour:
+  // Expected behaviour for standard frame difference (e.g. for velocity control):
   // - linear part: simple difference of positions
-  // - angular part: log3(R_a^T * R_b) (axis-angle vector)
+  // - angular part: R_a * log3(R_a^T * R_b), the axis-angle vector expressed in the base
+  //   frame (frame A), not in the local frame of A.
   const Eigen::Vector3d linear = (t_b - t_a) / dt;
 
   const Eigen::Matrix3d R_rel = R_a.transpose() * R_b;
-  const Eigen::Vector3d angular = pinocchio::log3(R_rel) / dt;  // 3-vector (axis * angle)
+  const Eigen::Vector3d angular = R_a * pinocchio::log3(R_rel) / dt;  // base-frame axis*angle
 
   delta_x.head<3>() = linear;
   delta_x.tail<3>() = angular;
