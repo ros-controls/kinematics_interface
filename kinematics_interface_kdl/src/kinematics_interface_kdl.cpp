@@ -25,6 +25,7 @@ bool KinematicsInterfaceKDL::initialize(
   std::shared_ptr<rclcpp::node_interfaces::NodeParametersInterface> parameters_interface,
   const std::string & param_namespace)
 {
+  std::lock_guard<RecursiveMutex> lock(mutex_);
   // track initialization plugin
   initialized = true;
 
@@ -84,12 +85,56 @@ bool KinematicsInterfaceKDL::initialize(
     root_name_ = robot_tree.getRootSegment()->first;
   }
 
-  if (!robot_tree.getChain(root_name_, end_effector_name, chain_))
+  KDL::Chain direct_chain;
+  KDL::Chain swapped_chain;
+  const bool has_direct_chain = robot_tree.getChain(root_name_, end_effector_name, direct_chain);
+  const bool has_swapped_chain = robot_tree.getChain(end_effector_name, root_name_, swapped_chain);
+
+  if (!has_direct_chain && !has_swapped_chain)
   {
     RCLCPP_ERROR(
       LOGGER, "failed to find chain from robot root '%s' to end effector '%s'", root_name_.c_str(),
       end_effector_name.c_str());
     return false;
+  }
+
+  bool choose_swapped_chain = !has_direct_chain;
+  if (!choose_swapped_chain && has_swapped_chain)
+  {
+    const auto direct_joints = direct_chain.getNrOfJoints();
+    const auto swapped_joints = swapped_chain.getNrOfJoints();
+
+    if (swapped_joints > direct_joints)
+    {
+      choose_swapped_chain = true;
+    }
+    else if (swapped_joints == direct_joints)
+    {
+      // Tie-breaker: choose orientation where base is closer to tree root than tip.
+      KDL::Chain root_to_base_chain;
+      KDL::Chain root_to_tip_chain;
+      const std::string tree_root = robot_tree.getRootSegment()->first;
+      const bool has_root_to_base = robot_tree.getChain(tree_root, root_name_, root_to_base_chain);
+      const bool has_root_to_tip =
+        robot_tree.getChain(tree_root, end_effector_name, root_to_tip_chain);
+      if (
+        has_root_to_base && has_root_to_tip &&
+        root_to_base_chain.getNrOfSegments() > root_to_tip_chain.getNrOfSegments())
+      {
+        choose_swapped_chain = true;
+      }
+    }
+  }
+
+  if (choose_swapped_chain)
+  {
+    std::swap(root_name_, end_effector_name);
+    chain_ = swapped_chain;
+    RCLCPP_WARN(LOGGER, "Swapping tool and base frame");
+  }
+  else
+  {
+    chain_ = direct_chain;
   }
   // create map from link names to their index
   for (size_t i = 0; i < chain_.getNrOfSegments(); ++i)
@@ -116,6 +161,7 @@ bool KinematicsInterfaceKDL::convert_joint_deltas_to_cartesian_deltas(
   const Eigen::Matrix<double, Eigen::Dynamic, 1> & delta_theta, const std::string & link_name,
   Eigen::Matrix<double, 6, 1> & delta_x)
 {
+  std::lock_guard<RecursiveMutex> lock(mutex_);
   // verify inputs
   if (
     !verify_initialized() || !verify_joint_vector(joint_pos) || !verify_link_name(link_name) ||
@@ -140,6 +186,7 @@ bool KinematicsInterfaceKDL::convert_cartesian_deltas_to_joint_deltas(
   const Eigen::Matrix<double, 6, 1> & delta_x, const std::string & link_name,
   Eigen::Matrix<double, Eigen::Dynamic, 1> & delta_theta)
 {
+  std::lock_guard<RecursiveMutex> lock(mutex_);
   // verify inputs
   if (
     !verify_initialized() || !verify_joint_vector(joint_pos) || !verify_link_name(link_name) ||
@@ -164,6 +211,7 @@ bool KinematicsInterfaceKDL::calculate_jacobian(
   const Eigen::Matrix<double, Eigen::Dynamic, 1> & joint_pos, const std::string & link_name,
   Eigen::Matrix<double, 6, Eigen::Dynamic> & jacobian)
 {
+  std::lock_guard<RecursiveMutex> lock(mutex_);
   // verify inputs
   if (
     !verify_initialized() || !verify_joint_vector(joint_pos) || !verify_link_name(link_name) ||
@@ -187,6 +235,7 @@ bool KinematicsInterfaceKDL::calculate_jacobian_inverse(
   const Eigen::Matrix<double, Eigen::Dynamic, 1> & joint_pos, const std::string & link_name,
   Eigen::Matrix<double, Eigen::Dynamic, 6> & jacobian_inverse)
 {
+  std::lock_guard<RecursiveMutex> lock(mutex_);
   // verify inputs
   if (
     !verify_initialized() || !verify_joint_vector(joint_pos) || !verify_link_name(link_name) ||
@@ -216,6 +265,7 @@ bool KinematicsInterfaceKDL::calculate_link_transform(
   const Eigen::Matrix<double, Eigen::Dynamic, 1> & joint_pos, const std::string & link_name,
   Eigen::Isometry3d & transform)
 {
+  std::lock_guard<RecursiveMutex> lock(mutex_);
   // verify inputs
   if (!verify_initialized() || !verify_joint_vector(joint_pos) || !verify_link_name(link_name))
   {
@@ -245,6 +295,7 @@ bool KinematicsInterfaceKDL::calculate_frame_difference(
   Eigen::Matrix<double, 7, 1> & x_a, Eigen::Matrix<double, 7, 1> & x_b, double dt,
   Eigen::Matrix<double, 6, 1> & delta_x)
 {
+  std::lock_guard<RecursiveMutex> lock(mutex_);
   // verify inputs
   if (!verify_period(dt))
   {

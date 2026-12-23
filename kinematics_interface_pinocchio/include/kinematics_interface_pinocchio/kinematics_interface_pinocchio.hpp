@@ -19,6 +19,7 @@
 #define KINEMATICS_INTERFACE_PINOCCHIO__KINEMATICS_INTERFACE_PINOCCHIO_HPP_
 
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -27,6 +28,9 @@
 #include "eigen3/Eigen/LU"
 #include "kinematics_interface/kinematics_interface.hpp"
 #include "rclcpp/node_interfaces/node_parameters_interface.hpp"
+#ifndef _WIN32
+#include "realtime_tools/mutex.hpp"
+#endif
 
 #include "pinocchio/algorithm/frames.hpp"
 #include "pinocchio/algorithm/geometry.hpp"
@@ -36,6 +40,14 @@
 
 namespace kinematics_interface_pinocchio
 {
+#ifdef _WIN32
+// realtime_tools' priority-inheritance mutex is pthread based and unavailable on Windows
+using RecursiveMutex = std::recursive_mutex;
+#else
+// Priority inheritance avoids priority inversion when a real-time thread waits on this lock
+using RecursiveMutex = realtime_tools::prio_inherit_recursive_mutex;
+#endif
+
 class KinematicsInterfacePinocchio : public kinematics_interface::KinematicsInterface
 {
 public:
@@ -69,6 +81,17 @@ public:
     Eigen::Matrix<double, 6, 1> & delta_x) override;
 
 private:
+  /// \brief Fill `jacobian_` with the frame Jacobian of `frame_id` expressed in the
+  ///        chain-root frame, matching KDL.
+  void compute_jacobian_in_root_frame(
+    const Eigen::VectorXd & q, const pinocchio::FrameIndex frame_id);
+
+  /// \brief Fill `q_` with the Pinocchio configuration for one position per joint.
+  ///        A continuous joint takes (cos, sin) in the configuration, so nq can exceed nv.
+  void set_configuration(const Eigen::VectorXd & joint_pos);
+  /// \brief True for a continuous joint, which Pinocchio stores as (cos, sin).
+  bool is_continuous(const pinocchio::JointIndex jid) const;
+
   // verification methods
   bool verify_initialized();
   bool verify_link_name(const std::string & link_name);
@@ -77,16 +100,24 @@ private:
   bool verify_jacobian_inverse(const Eigen::Matrix<double, Eigen::Dynamic, 6> & jacobian_inverse);
   bool verify_period(const double dt);
 
+  // Guards all member state below. Recursive because public methods call each other
+  // (e.g. convert_cartesian_deltas_to_joint_deltas -> calculate_jacobian_inverse).
+  RecursiveMutex mutex_;
+
   bool initialized = false;
   std::string root_name_;
+  // Frame id of the chain root (`base`) in the reduced model; Jacobians and transforms are
+  // expressed relative to this frame. "universe" maps to 0 (identity placement).
+  pinocchio::FrameIndex root_frame_id_ = 0;
   Eigen::Index num_joints_;
 
   pinocchio::Model model_;
   std::shared_ptr<pinocchio::Data> data_;
+  // Pinocchio configuration (size nq). Set it only through set_configuration(), never directly:
+  // a continuous joint takes (cos, sin) here, so joint positions can't be copied in as they are.
   Eigen::VectorXd q_;
   Eigen::MatrixXd jacobian_;
   Eigen::Matrix<double, Eigen::Dynamic, 6> jacobian_inverse_;
-  Eigen::MatrixXd frame_tf_;
 
   std::shared_ptr<rclcpp::node_interfaces::NodeParametersInterface> parameters_interface_;
   std::unordered_map<std::string, int> link_name_map_;
